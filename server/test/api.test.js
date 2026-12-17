@@ -312,6 +312,64 @@ describe('device pairing flow', () => {
     assert.match(logs.data.logs[0].detail, /卧室 iPad/);
   });
 
+  test('mark read racing device deletion still records read with null device', async () => {
+    const cookie = await bootstrapAndLogin();
+    const csrf = { 'X-Requested-With': 'fetch' };
+    const pairing = await call('POST', '/api/device/pairings', { body: {} });
+    await call('POST', '/api/admin/devices/claim', {
+      cookie, headers: csrf,
+      body: { code: pairing.data.code, device_name: '竞态 iPad' },
+    });
+    const claimed = await call('GET', `/api/device/pairings/${pairing.data.pairing_id}`, {
+      headers: { 'X-Provisional-Secret': pairing.data.provisional_secret },
+    });
+    const auth = { Authorization: `Bearer ${claimed.data.device_token}` };
+    const msg = await call('POST', '/api/admin/messages', {
+      cookie, headers: csrf, body: { title: '竞态已读' },
+    });
+    const pubId = msg.data.publication.id;
+    const now = Date.UTC(2026, 11, 20, 4, 0, 0);
+    const reminder = await call('POST', '/api/admin/reminders', {
+      cookie, headers: csrf, now,
+      body: {
+        title: '竞态提醒', kind: 'birthday', calendar_type: 'solar_yearly',
+        month: 12, day: 20, start_year: 1960, advance_days: 3,
+      },
+    });
+
+    // 模拟竞态：标记请求已通过设备鉴权、INSERT 执行前设备行被删掉。
+    // FakeD1 不强制外键，靠子查询语义验证 device_id 写 NULL、已读不丢；
+    // 真实 D1 上旧写法此处会被外键拒绝 500。
+    const originalPrepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = (sql) => {
+      if (/^INSERT INTO (message_reads|reminder_reads)/.test(sql)) {
+        env.DB.tables.devices = [];
+      }
+      return originalPrepare(sql);
+    };
+    try {
+      const marked = await call('POST', `/api/device/messages/${pubId}/read`, { headers: auth });
+      assert.equal(marked.status, 200);
+      assert.equal(marked.data.already_read, false);
+    } finally {
+      env.DB.prepare = originalPrepare;
+    }
+    const msgRead = env.DB.tables.message_reads.find((r) => r.publication_id === pubId);
+    assert.ok(msgRead);
+    assert.equal(msgRead.device_id, null);
+
+    // 提醒同理：设备行已删无法再走鉴权，直接验证子查询 SQL 语义
+    // （设备不存在时 INSERT 写 NULL 且不抛错），与服务端语句一致。
+    await env.DB.prepare(
+      'INSERT INTO reminder_reads (reminder_id, occurrence_date, read_at, device_id) '
+      + 'VALUES (?, ?, ?, (SELECT id FROM devices WHERE id = ?))',
+    ).bind(reminder.data.id, '2026-12-20', now, claimed.data.device.id).run();
+    const reminderRead = env.DB.tables.reminder_reads
+      .find((r) => r.reminder_id === reminder.data.id);
+    assert.ok(reminderRead);
+    assert.equal(reminderRead.device_id, null);
+  });
+
   test('pairing creation is rate limited per IP', async () => {
     for (let i = 0; i < 10; i += 1) {
       const created = await call('POST', '/api/device/pairings', {

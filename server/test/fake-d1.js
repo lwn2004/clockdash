@@ -21,8 +21,20 @@ const UNIQUE_KEYS = {
   audit_logs: ['id'],
 };
 
-function parseValue(token, bindings, cursor) {
+function parseValue(token, bindings, cursor, db = null) {
   const trimmed = token.trim();
+  // 标量子查询 (SELECT col FROM table WHERE col = ?)：无匹配行返回 NULL
+  // （已读写入 device_id 用，设备在途被删时写 NULL 不撞外键）。
+  const subquery = /^\(\s*SELECT\s+(\w+)\s+FROM\s+(\w+)\s+WHERE\s+(\w+)\s*=\s*\?\s*\)$/i
+    .exec(trimmed);
+  if (subquery) {
+    if (!db) throw new Error(`fake-d1: subquery needs db: ${trimmed}`);
+    const [, selectColumn, table, whereColumn] = subquery;
+    const value = bindings[cursor.index];
+    cursor.index += 1;
+    const row = db.table(table).find((r) => r[whereColumn] === value);
+    return row ? (row[selectColumn] ?? null) : null;
+  }
   if (trimmed === '?') {
     const value = bindings[cursor.index];
     cursor.index += 1;
@@ -97,11 +109,26 @@ class FakeStatement {
 
     if (/^SELECT 1/i.test(sql)) return { rows: [{ ok: 1 }], changes: 0 };
 
-    let match = /^INSERT INTO (\w+) \(([^)]+)\) VALUES \(([^)]+)\)$/i.exec(sql);
+    let match = /^INSERT INTO (\w+) \(([^)]+)\) VALUES \((.+)\)$/i.exec(sql);
     if (match) {
       const [, table, columnList, valueList] = match;
       const columns = columnList.split(',').map((c) => c.trim());
-      const values = valueList.split(',').map((v) => parseValue(v, bindings, cursor));
+      // 按顶层逗号切分（子查询值内含括号但无逗号，仍按深度切稳妥）
+      const tokens = [];
+      let depth = 0;
+      let current = '';
+      for (const ch of valueList) {
+        if (ch === '(') depth += 1;
+        if (ch === ')') depth -= 1;
+        if (ch === ',' && depth === 0) {
+          tokens.push(current);
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      tokens.push(current);
+      const values = tokens.map((v) => parseValue(v, bindings, cursor, this.db));
       const row = {};
       columns.forEach((column, i) => { row[column] = values[i]; });
       const rows = this.db.table(table);

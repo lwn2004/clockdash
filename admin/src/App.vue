@@ -640,6 +640,7 @@ const devicesLoading = ref(false)
 const claimForm = reactive({ code: '', name: '' })
 const claimError = ref('')
 const claimBusy = ref(false)
+const deletingDeviceId = ref(null)
 
 async function loadDevices() {
   devicesLoading.value = true
@@ -697,8 +698,10 @@ async function toggleDevice(device) {
 }
 
 async function deleteDevice(device) {
+  if (deletingDeviceId.value) return
   if (!window.confirm(`确定删除「${device.name}」？删除后它的令牌立即失效、回到未配对状态，需要重新配对才能再用；已读记录会保留，已读消息和提醒不会重新出现。`))
     return
+  deletingDeviceId.value = device.id
   try {
     await api(`/api/admin/devices/${device.id}`, { method: 'DELETE' })
     showToast('设备已删除')
@@ -707,6 +710,9 @@ async function deleteDevice(device) {
   }
   catch (error) {
     showToast(error.message)
+  }
+  finally {
+    deletingDeviceId.value = null
   }
 }
 
@@ -1644,7 +1650,9 @@ function navigate(name) {
           <button :class="device.status === 'disabled' ? '' : 'danger-ghost'" @click="toggleDevice(device)">
             {{ device.status === 'disabled' ? '启用' : '禁用' }}
           </button>
-          <button class="danger-ghost" @click="deleteDevice(device)">删除</button>
+          <button class="danger-ghost" :disabled="deletingDeviceId === device.id" @click="deleteDevice(device)">
+            {{ deletingDeviceId === device.id ? '删除中…' : '删除' }}
+          </button>
         </section>
         <button class="ghost block" :disabled="devicesLoading" @click="loadDevices">刷新</button>
       </main>

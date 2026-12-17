@@ -971,7 +971,13 @@ async function deleteDevice(request, env, now, params) {
   } else {
     for (const statement of statements) await statement.run();
   }
-  await auditLog(env, now, 'device_delete', `删除设备「${device.name}」`);
+  // 审计写失败不回滚已生效的删除、也不报错误导管理员以为没删成：
+  // 只降级记 console（仅删除路径，其他 auditLog 调用点行为不变）。
+  try {
+    await auditLog(env, now, 'device_delete', `删除设备「${device.name}」`);
+  } catch (error) {
+    console.error('device_delete audit log failed:', error.message);
+  }
   return json({ ok: true, deleted: publicDevice(device, now) }, 200, headers);
 }
 
@@ -1814,8 +1820,11 @@ async function markMessageRead(request, env, now, params) {
   if (row.publish_at > now) fail(409, 'message_not_published', '消息尚未发布');
   // 已过期允许标记已读：设备可能刚显示完、过期瞬间点已读。
   try {
+    // device_id 用子查询：标记在途时设备恰被后台删除，子查询无行自动
+    // 写 NULL，已读照常记录，不被 D1 外键拒绝（删除承诺已读不复活）。
     await env.DB.prepare(
-      'INSERT INTO message_reads (publication_id, read_at, device_id) VALUES (?, ?, ?)',
+      'INSERT INTO message_reads (publication_id, read_at, device_id) '
+      + 'VALUES (?, ?, (SELECT id FROM devices WHERE id = ?))',
     ).bind(row.id, now, device.id).run();
   } catch {
     // 并发已读撞主键：以先写入的为准，幂等返回。
@@ -1849,8 +1858,10 @@ async function markReminderRead(request, env, now, params) {
     return json({ ok: true, read_at: existing.read_at, already_read: true });
   }
   try {
+    // device_id 子查询同消息已读：设备在途被删时写 NULL，已读不丢。
     await env.DB.prepare(
-      'INSERT INTO reminder_reads (reminder_id, occurrence_date, read_at, device_id) VALUES (?, ?, ?, ?)',
+      'INSERT INTO reminder_reads (reminder_id, occurrence_date, read_at, device_id) '
+      + 'VALUES (?, ?, ?, (SELECT id FROM devices WHERE id = ?))',
     ).bind(params.id, occurrenceDate, now, device.id).run();
   } catch {
     const raced = await env.DB.prepare(
