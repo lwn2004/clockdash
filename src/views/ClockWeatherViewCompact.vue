@@ -206,6 +206,8 @@ const Math = window.Math
   -webkit-box-pack: center;
   -webkit-justify-content: center;
   justify-content: center;
+  /* 与 ReminderLine compact 等高（44vh），提醒出现/消失右栏不跳动 */
+  min-height: 44vh;
   margin-bottom: 4vh;
 }
 
