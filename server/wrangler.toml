@@ -1,0 +1,44 @@
+name = "ipad-clock"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# 自定义域名：部署时自行配置（仓库不写死个人域名）。把下面注释去掉、
+# 换成自己的域名；该域名的 zone 必须在同一个 Cloudflare 账号下，
+# 部署时 Cloudflare 会创建 DNS 记录并签发证书。
+# routes = [
+#   { pattern = "clock.example.com", custom_domain = true },
+# ]
+
+# D1 数据库：部署时自行创建并把输出的 database_id 填到下面（占位值不可用）。
+[[d1_databases]]
+binding = "DB"
+database_name = "ipad-clock-db"
+database_id = "00000000-0000-0000-0000-000000000000" # 部署时替换为自己的 D1 database_id
+migrations_dir = "migrations"
+
+[vars]
+# 时钟页跨域调用设备接口时允许的 Origin，部署时换成自己的时钟页 Origin
+# （如 GitHub Pages 的 https://<user>.github.io）。不配置则不放行跨域。
+ALLOWED_ORIGIN = "https://example.github.io"
+
+# 天气定时抓取：每小时第 7 分钟（避开整点上游拥堵），UTC。
+# 通过 API 部署（不用 wrangler）时 triggers 不随脚本上传，
+# 需单独调 schedules 端点设置，见 README「部署注意事项」。
+[triggers]
+crons = ["7 * * * *"]
+
+# 注意：
+# - SETUP_TOKEN 是 secret，用 `npx wrangler secret put SETUP_TOKEN` 设置，
+#   不要写进本文件或仓库。bootstrap 完成后建议删除该 secret。
+
+# 后台管理界面静态资源（admin/ Vue 3 构建产物）。
+# 部署前先在 admin/ 执行 npm run build 生成 dist。
+# run_worker_first 只让 /api/* 先进 Worker，静态文件由 assets 直接服务；
+# not_found_handling 让 SPA 深链回 index.html。
+[assets]
+directory = "../admin/dist"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
