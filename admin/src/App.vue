@@ -696,6 +696,20 @@ async function toggleDevice(device) {
   }
 }
 
+async function deleteDevice(device) {
+  if (!window.confirm(`确定删除「${device.name}」？删除后它的令牌立即失效、回到未配对状态，需要重新配对才能再用；已读记录会保留，已读消息和提醒不会重新出现。`))
+    return
+  try {
+    await api(`/api/admin/devices/${device.id}`, { method: 'DELETE' })
+    showToast('设备已删除')
+    loadDevices()
+    loadHome()
+  }
+  catch (error) {
+    showToast(error.message)
+  }
+}
+
 // ---------- 设置 ----------
 // 城市只走搜索选择（存名称+经纬度），不提供手动改名：
 // 名称与坐标必须对应，手填名字会让天气标错城市。
@@ -1076,6 +1090,7 @@ const LOG_TYPES = [
   { key: 'device_claim', label: '设备配对' },
   { key: 'device_disable', label: '禁用设备' },
   { key: 'device_enable', label: '启用设备' },
+  { key: 'device_delete', label: '删除设备' },
   { key: 'settings_update', label: '设置变更' },
   { key: 'pause', label: '暂停' },
   { key: 'resume', label: '恢复' },
@@ -1629,6 +1644,7 @@ function navigate(name) {
           <button :class="device.status === 'disabled' ? '' : 'danger-ghost'" @click="toggleDevice(device)">
             {{ device.status === 'disabled' ? '启用' : '禁用' }}
           </button>
+          <button class="danger-ghost" @click="deleteDevice(device)">删除</button>
         </section>
         <button class="ghost block" :disabled="devicesLoading" @click="loadDevices">刷新</button>
       </main>

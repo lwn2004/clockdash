@@ -39,7 +39,7 @@ const AUDIT_LOG_TYPES = [
   'message_create', 'message_update', 'message_cancel', 'message_republish',
   'reminder_create', 'reminder_update', 'reminder_delete',
   'preset_enable', 'preset_disable',
-  'device_claim', 'device_disable', 'device_enable',
+  'device_claim', 'device_disable', 'device_enable', 'device_delete',
   'settings_update', 'pause', 'resume',
   'backup_export', 'restore', 'weather_refresh_failed',
 ];
@@ -945,6 +945,34 @@ async function setDeviceStatus(request, env, now, params, status) {
   await auditLog(env, now, status === 'disabled' ? 'device_disable' : 'device_enable',
     `${status === 'disabled' ? '禁用' : '启用'}设备「${device.name}」`);
   return json({ device: publicDevice(device, now) }, 200, headers);
+}
+
+// 删除设备：设备行删除后令牌立即失效（下次轮询 401 回未配对，可重新
+// 配对）。已读记录保留、device_id 置 NULL，避免已读消息/提醒复活；
+// 配对行同理置 NULL（保留配对历史，不删行）。D1 外键是否启用未知，
+// 显式处理全部引用，不依赖 FK 级联；一个 batch 原子执行。
+async function deleteDevice(request, env, now, params) {
+  requireCsrfHeader(request);
+  const { headers } = await requireAdmin(request, env, now);
+  const device = await env.DB.prepare('SELECT * FROM devices WHERE id = ?')
+    .bind(params.id).first();
+  if (!device) fail(404, 'device_not_found', '设备不存在');
+  const statements = [
+    env.DB.prepare('UPDATE message_reads SET device_id = NULL WHERE device_id = ?')
+      .bind(params.id),
+    env.DB.prepare('UPDATE reminder_reads SET device_id = NULL WHERE device_id = ?')
+      .bind(params.id),
+    env.DB.prepare('UPDATE device_pairings SET device_id = NULL WHERE device_id = ?')
+      .bind(params.id),
+    env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(params.id),
+  ];
+  if (typeof env.DB.batch === 'function') {
+    await env.DB.batch(statements);
+  } else {
+    for (const statement of statements) await statement.run();
+  }
+  await auditLog(env, now, 'device_delete', `删除设备「${device.name}」`);
+  return json({ ok: true, deleted: publicDevice(device, now) }, 200, headers);
 }
 
 // ---------- 消息 ----------
@@ -2387,6 +2415,7 @@ const routes = [
     (req, env, now, params) => setDeviceStatus(req, env, now, params, 'disabled')],
   ['POST', /^\/api\/admin\/devices\/(?<id>[^/]+)\/enable$/,
     (req, env, now, params) => setDeviceStatus(req, env, now, params, 'enabled')],
+  ['DELETE', /^\/api\/admin\/devices\/(?<id>[^/]+)$/, deleteDevice],
   ['POST', /^\/api\/admin\/messages$/, createMessage],
   ['GET', /^\/api\/admin\/messages$/, listMessages],
   ['GET', /^\/api\/admin\/messages\/(?<id>[^/]+)$/, getMessage],
