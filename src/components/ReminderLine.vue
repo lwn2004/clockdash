@@ -12,11 +12,31 @@ const props = defineProps({
 const sync = useDeviceSync()
 const { reminders } = sync
 
-const index = ref(0)
+// 按 id 跟踪当前条（非位置）：同步移除前面的条目时当前显示不被顶掉；
+// 当前条本身被移除（同步/标记）时落到原位置的下一条。
+const currentId = ref(null)
+let lastIndex = 0
 const current = computed(() => {
   if (!reminders.value.length) return null
-  return reminders.value[index.value % reminders.value.length]
+  return reminders.value.find(r => r.id === currentId.value) || reminders.value[0]
 })
+const displayIndex = computed(() => {
+  const i = reminders.value.findIndex(r => current.value && r.id === current.value.id)
+  return i < 0 ? 0 : i
+})
+
+watch(reminders, (list) => {
+  if (!list.length) {
+    currentId.value = null
+    lastIndex = 0
+    return
+  }
+  if (!list.some(r => r.id === currentId.value)) {
+    currentId.value = list[Math.min(lastIndex, list.length - 1)].id
+  }
+}, { immediate: true })
+
+watch(displayIndex, (i) => { lastIndex = i })
 
 const text = computed(() => {
   const r = current.value
@@ -31,15 +51,13 @@ let rotateTimer = null
 function startRotate() {
   if (rotateTimer) clearInterval(rotateTimer)
   rotateTimer = setInterval(() => {
-    if (reminders.value.length > 1 && !pressing.value) {
-      index.value = (index.value + 1) % reminders.value.length
+    // 长按中/标记请求在途期间不轮播，避免标完错位跳过一条
+    if (reminders.value.length > 1 && !pressing.value && !marking.value) {
+      const next = reminders.value[(displayIndex.value + 1) % reminders.value.length]
+      currentId.value = next.id
     }
   }, 8000)
 }
-
-watch(() => reminders.value.length, (len) => {
-  if (index.value >= len) index.value = 0
-})
 
 // --- 长按 1 秒标记已读（与 MessageMode 同逻辑：触摸+鼠标，iOS 9 无 PointerEvent） ---
 const pressing = ref(false)
@@ -47,10 +65,14 @@ const pressProgress = ref(0) // 0-100
 const marking = ref(false)
 let pressTimer = null
 let pressStartAt = 0
+let pressTarget = null // 按下时锁定的目标 {id, occurrence_date}
+let pressStartPos = null
 
 function cancelPress() {
   pressing.value = false
   pressProgress.value = 0
+  pressTarget = null
+  pressStartPos = null
   if (pressTimer) clearInterval(pressTimer)
   pressTimer = null
 }
@@ -58,6 +80,10 @@ function cancelPress() {
 function onPressStart(event) {
   if (marking.value || !current.value) return
   if (event && event.preventDefault) event.preventDefault()
+  // 按下即锁定目标：长按期间 5 秒轮询整体替换数组也不会标错条
+  pressTarget = { id: current.value.id, occurrence_date: current.value.occurrence_date }
+  const touch = event && event.touches && event.touches[0]
+  pressStartPos = touch ? { x: touch.clientX, y: touch.clientY } : null
   pressing.value = true
   pressStartAt = Date.now()
   pressProgress.value = 0
@@ -66,17 +92,30 @@ function onPressStart(event) {
     const elapsed = Date.now() - pressStartAt
     pressProgress.value = Math.min(100, Math.round(elapsed / 10))
     if (elapsed >= 1000) {
-      const r = current.value
+      const target = pressTarget
       cancelPress()
+      // 目标已被同步移除/清空则不标记（也避免读 null 抛错）
+      if (!target || !reminders.value.some(r => r.id === target.id)) return
       marking.value = true
       // 成功本地立即移除该条（markRead 内处理），签名保留旧值等下轮同步校正；
       // 失败 markRead 内 toast。全部读完后父视图恢复显示日期。
-      sync.markRead({ type: 'reminder', id: r.id, occurrence_date: r.occurrence_date }).then(() => {
+      sync.markRead({ type: 'reminder', id: target.id, occurrence_date: target.occurrence_date }).then(() => {
         marking.value = false
-        if (index.value >= reminders.value.length) index.value = 0
+        startRotate() // 重置轮播相位，下一条完整显示 8 秒
       })
     }
   }, 50)
+}
+
+// 手指滑出提醒行（位移超阈值）取消长按，避免滑走还触发已读
+function onTouchMove(event) {
+  if (!pressing.value || !pressStartPos) return
+  const touch = event && event.touches && event.touches[0]
+  if (!touch) return
+  if (Math.abs(touch.clientX - pressStartPos.x) > 24
+    || Math.abs(touch.clientY - pressStartPos.y) > 24) {
+    cancelPress()
+  }
 }
 
 onMounted(startRotate)
@@ -92,6 +131,7 @@ onUnmounted(() => {
     class="reminder-line"
     :class="props.variant"
     @touchstart="onPressStart"
+    @touchmove="onTouchMove"
     @touchend="cancelPress"
     @touchcancel="cancelPress"
     @mousedown="onPressStart"
@@ -100,7 +140,7 @@ onUnmounted(() => {
   >
     <div class="reminder-text">
       {{ marking ? '正在标记已读…' : text }}
-      <span v-if="reminders.length > 1" class="reminder-count">{{ (index % reminders.length) + 1 }}/{{ reminders.length }}</span>
+      <span v-if="reminders.length > 1" class="reminder-count">{{ displayIndex + 1 }}/{{ reminders.length }}</span>
     </div>
     <div class="press-track">
       <div class="press-bar" :style="{ width: `${pressProgress}%` }" />
@@ -143,7 +183,8 @@ onUnmounted(() => {
 /* 紧凑视图：占右侧日期块高度，右栏较窄，字号取月份/星期（8vh）与农历（4vh）之间，
    允许换行居中，避免长文案溢出右栏 */
 .reminder-line.compact {
-  min-height: 43vh;
+  /* 与紧凑日期块等高：26（日）+3+8（月/星期）+3+4（农历）= 44vh */
+  min-height: 44vh;
   margin-bottom: 4vh;
   padding: 0 1vw;
   -webkit-box-sizing: border-box;
