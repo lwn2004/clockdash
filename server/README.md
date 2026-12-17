@@ -4,7 +4,7 @@ Cloudflare Worker + D1，纯 JS ES modules、零运行时依赖。
 部署到自己的域名（下文以 `https://clock.example.com` 占位），时钟页跨域调用设备接口。仓库不写死任何个人域名，部署配置见下。
 
 范围：健康检查、管理员初始化/登录/登出/改密码、设备配对
-（申请 → 管理员认领 → 设备一次性领取令牌）、设备列表/禁用/启用、
+（申请 → 管理员认领 → 设备一次性领取令牌）、设备列表/禁用/启用/删除、
 消息发布/预约/过期/取消/重新发布/已读、设备状态轮询与状态签名、
 天气（Open-Meteo 服务端每小时抓取缓存，state 下发）、
 日期提醒（二期）、暂停/恢复、备份导出/覆盖恢复、操作日志（三期）。
@@ -124,6 +124,7 @@ npx wrangler secret put SETUP_TOKEN
 | GET | `/api/admin/devices` | 会话 | 设备列表（含在线状态） |
 | POST | `/api/admin/devices/:id/disable` | 会话 + CSRF 头 | 禁用设备 |
 | POST | `/api/admin/devices/:id/enable` | 会话 + CSRF 头 | 启用设备 |
+| DELETE | `/api/admin/devices/:id` | 会话 + CSRF 头 | 删除设备（令牌失效、已读保留） |
 | POST | `/api/device/pairings` | 无（IP 限流） | 申请配对码 |
 | GET | `/api/device/pairings/:id` | `X-Provisional-Secret` 头 | 查配对状态，认领后一次性下发设备令牌 |
 | POST | `/api/admin/messages` | 会话 + CSRF 头 | 创建消息并发布（立即/预约） |
@@ -255,7 +256,7 @@ npx wrangler secret put SETUP_TOKEN
   旧令牌失效需重新配对；配对码与天气缓存一并清空。天气抓取在途
   时城市被改（恢复/换城），旧城市结果丢弃不写回缓存（写前+写后复查，写后发现城市已变回滚删除刚写的行）。
 - 操作日志 `audit_logs`：登录成功/失败、改密码、消息与提醒增删改、
-  预置开关、设备配对/禁用/启用、设置变更、暂停/恢复、备份导出/
+  预置开关、设备配对/禁用/启用/删除、设置变更、暂停/恢复、备份导出/
   恢复、天气抓取失败。detail 为中文简述，不含密码令牌；
   写日志失败不阻塞主流程。保留 1 年。日志接口分页下推 SQL
   （类型筛选 + 行值 cursor + LIMIT）；`login_failure` 审计按 IP
