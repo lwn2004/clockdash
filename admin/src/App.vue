@@ -1087,39 +1087,50 @@ async function onRestoreFile(event) {
 }
 
 // ---------- 操作日志 ----------
+// 筛选按组精简（key 为逗号分隔的类型串，服务端 type IN 筛选）；
+// 每行日志的标签仍保留细粒度，见 LOG_TYPE_LABELS。
 const LOG_TYPES = [
   { key: '', label: '全部' },
-  { key: 'login_success', label: '登录成功' },
-  { key: 'login_failure', label: '登录失败' },
-  { key: 'password_change', label: '改密码' },
-  { key: 'message_create', label: '新建消息' },
-  { key: 'message_update', label: '编辑消息' },
-  { key: 'message_cancel', label: '取消消息' },
-  { key: 'message_republish', label: '重新发布' },
-  { key: 'reminder_create', label: '新建提醒' },
-  { key: 'reminder_update', label: '编辑提醒' },
-  { key: 'reminder_delete', label: '删除提醒' },
-  { key: 'preset_enable', label: '启用预置' },
-  { key: 'preset_disable', label: '停用预置' },
-  { key: 'device_claim', label: '设备配对' },
-  { key: 'device_disable', label: '禁用设备' },
-  { key: 'device_enable', label: '启用设备' },
-  { key: 'device_delete', label: '删除设备' },
-  { key: 'settings_update', label: '设置变更' },
-  { key: 'pause', label: '暂停' },
-  { key: 'resume', label: '恢复' },
-  { key: 'backup_export', label: '导出备份' },
-  { key: 'restore', label: '恢复备份' },
-  { key: 'weather_refresh_failed', label: '天气抓取失败' },
+  { key: 'login_success,login_failure,password_change', label: '登录' },
+  { key: 'message_create,message_update,message_cancel,message_republish', label: '消息' },
+  { key: 'reminder_create,reminder_update,reminder_delete,preset_enable,preset_disable', label: '提醒' },
+  { key: 'device_claim,device_disable,device_enable,device_delete', label: '设备' },
+  { key: 'pause,resume', label: '暂停恢复' },
+  { key: 'settings_update', label: '设置' },
+  { key: 'backup_export,restore', label: '备份' },
+  { key: 'weather_refresh_failed', label: '天气' },
 ]
+const LOG_TYPE_LABELS = {
+  login_success: '登录成功',
+  login_failure: '登录失败',
+  password_change: '改密码',
+  message_create: '新建消息',
+  message_update: '编辑消息',
+  message_cancel: '取消消息',
+  message_republish: '重新发布',
+  reminder_create: '新建提醒',
+  reminder_update: '编辑提醒',
+  reminder_delete: '删除提醒',
+  preset_enable: '启用预置',
+  preset_disable: '停用预置',
+  device_claim: '设备配对',
+  device_disable: '禁用设备',
+  device_enable: '启用设备',
+  device_delete: '删除设备',
+  settings_update: '设置变更',
+  pause: '暂停',
+  resume: '恢复',
+  backup_export: '导出备份',
+  restore: '恢复备份',
+  weather_refresh_failed: '天气抓取失败',
+}
 const logType = ref('')
 const logList = ref([])
 const logCursor = ref(null)
 const logsLoading = ref(false)
 
 function logTypeLabel(type) {
-  const found = LOG_TYPES.find(item => item.key === type)
-  return found ? found.label : type
+  return LOG_TYPE_LABELS[type] || type
 }
 
 // 代次守卫：切换筛选后旧请求结果丢弃，不覆盖新列表。

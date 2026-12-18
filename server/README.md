@@ -146,7 +146,7 @@ npx wrangler secret put SETUP_TOKEN
 | POST | `/api/admin/resume` | 会话 + CSRF 头 | 恢复显示 |
 | GET | `/api/admin/backup` | 会话 | 下载备份 JSON（不含密码/令牌哈希/配对码/天气缓存） |
 | POST | `/api/admin/restore` | 会话 + CSRF 头 | 覆盖恢复（body 为备份 JSON，上限 5MB，先校验后 batch 事务写入） |
-| GET | `/api/admin/logs?type=&limit=&cursor=` | 会话 | 操作日志倒序分页（可按类型筛选） |
+| GET | `/api/admin/logs?type=&limit=&cursor=` | 会话 | 操作日志倒序分页（type 可逗号分隔多值分组筛选） |
 | GET | `/api/device/state?since=<签名>` | 设备令牌 | 轮询状态（消息/提醒/天气/暂停），签名未变回 `changed:false` |
 
 消息字段（创建/编辑）：
