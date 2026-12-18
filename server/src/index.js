@@ -2340,8 +2340,11 @@ async function restoreBackup(request, env, now) {
 // 读进内存——登录失败刷日志时日志页仍可用。
 async function listLogs(request, env, now, params, url) {
   const { headers } = await requireAdmin(request, env, now);
-  const type = url.searchParams.get('type');
-  if (type !== null && !AUDIT_LOG_TYPES.includes(type)) {
+  // type 支持逗号分隔多值（后台分组筛选，如登录组），单值兼容旧调用；
+  // 逐个校验，任一不合法整请求 400。空串等同未筛选。
+  const typeParam = url.searchParams.get('type');
+  const types = typeParam ? typeParam.split(',').map((t) => t.trim()).filter(Boolean) : [];
+  if (types.some((t) => !AUDIT_LOG_TYPES.includes(t))) {
     fail(400, 'invalid_field', 'type 不合法');
   }
   let limit = 50;
@@ -2359,9 +2362,9 @@ async function listLogs(request, env, now, params, url) {
 
   const conditions = [];
   const bindings = [];
-  if (type) {
-    conditions.push('type = ?');
-    bindings.push(type);
+  if (types.length) {
+    conditions.push(`type IN (${types.map(() => '?').join(', ')})`);
+    bindings.push(...types);
   }
   if (cursor) {
     conditions.push('(created_at, id) < (?, ?)');

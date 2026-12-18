@@ -1755,6 +1755,19 @@ describe('pause, backup, logs (phase 3)', () => {
     assert.ok(filtered.data.logs.length >= 1);
     assert.ok(filtered.data.logs.every((log) => log.type === 'pause'));
     assert.equal((await call('GET', '/api/admin/logs?type=nope', { cookie, now })).status, 400);
+    // 分组多值筛选：逗号分隔，任一不合法整请求 400
+    const grouped = await call(
+      'GET', '/api/admin/logs?type=login_success,login_failure,password_change&limit=100',
+      { cookie, now },
+    );
+    assert.equal(grouped.status, 200);
+    assert.ok(grouped.data.logs.length >= 3);
+    assert.ok(grouped.data.logs.every((log) => [
+      'login_success', 'login_failure', 'password_change',
+    ].includes(log.type)));
+    assert.equal((await call(
+      'GET', '/api/admin/logs?type=pause,nope', { cookie, now },
+    )).status, 400);
 
     const page1 = await call('GET', '/api/admin/logs?limit=2', { cookie, now });
     assert.equal(page1.data.logs.length, 2);

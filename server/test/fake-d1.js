@@ -70,6 +70,13 @@ function parseWhere(where, bindings, cursor) {
         }
       };
     }
+    // IN 列表（日志分组筛选）：type IN (?, ?, ...)
+    const inMatch = /^(\w+)\s+IN\s*\(([^)]+)\)$/i.exec(part.trim());
+    if (inMatch) {
+      const [, column, list] = inMatch;
+      const values = list.split(',').map((token) => parseValue(token, bindings, cursor));
+      return (row) => values.includes(row[column] ?? null);
+    }
     const match = /^(\w+)\s*(=|<>|>=|<=|>|<|IS)\s*(.+)$/i.exec(part.trim());
     if (!match) throw new Error(`fake-d1: unsupported WHERE: ${part}`);
     const [, column, op, rawValue] = match;
