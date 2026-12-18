@@ -242,7 +242,10 @@ async function pauseDisplay(until) {
     home.paused = result.paused
     home.pausedUntil = result.paused_until
     home.pauseKnown = true
-    showToast(wasPaused ? '已修改暂停时间' : '已暂停显示')
+    const untilText = result.paused_until >= Date.UTC(2100, 0, 1)
+      ? '无限期，手动恢复'
+      : `至 ${formatBeijing(result.paused_until)} 自动恢复`
+    showToast(`${wasPaused ? '已修改暂停时间' : '已暂停显示'}，${untilText}`)
   }
   catch (error) {
     showToast(error.message)
@@ -250,6 +253,11 @@ async function pauseDisplay(until) {
   finally {
     home.pauseBusy = false
   }
+}
+
+// 快捷暂停：恢复时间=现在+时长；暂停中点击同样从现在重新计算（改期）。
+function pauseForMinutes(minutes) {
+  pauseDisplay(Date.now() + minutes * 60 * 1000)
 }
 
 function pauseUntilTime() {
@@ -1263,6 +1271,12 @@ function navigate(name) {
           </template>
           <template v-else-if="home.paused">
             <p class="muted">{{ pauseUntilText() }}。时钟与天气照常显示。</p>
+            <div class="row">
+              <span class="muted">快捷改期（从现在起）</span>
+              <button :disabled="home.loading || home.pauseBusy || !home.pauseKnown" @click="pauseForMinutes(30)">30 分钟</button>
+              <button :disabled="home.loading || home.pauseBusy || !home.pauseKnown" @click="pauseForMinutes(60)">1 小时</button>
+              <button :disabled="home.loading || home.pauseBusy || !home.pauseKnown" @click="pauseForMinutes(120)">2 小时</button>
+            </div>
             <label>新恢复时间（北京时间）
               <input v-model="home.pauseUntilLocal" type="datetime-local" :disabled="home.loading || home.pauseBusy || !home.pauseKnown">
             </label>
@@ -1276,6 +1290,12 @@ function navigate(name) {
           </template>
           <template v-else>
             <p class="muted">暂停期间 iPad 只显示时钟与天气，不显示消息与提醒；恢复后未过期的继续显示。</p>
+            <div class="row">
+              <span class="muted">快捷暂停</span>
+              <button :disabled="home.loading || home.pauseBusy || !home.pauseKnown" @click="pauseForMinutes(30)">30 分钟</button>
+              <button :disabled="home.loading || home.pauseBusy || !home.pauseKnown" @click="pauseForMinutes(60)">1 小时</button>
+              <button :disabled="home.loading || home.pauseBusy || !home.pauseKnown" @click="pauseForMinutes(120)">2 小时</button>
+            </div>
             <label>恢复时间（北京时间，可选）
               <input v-model="home.pauseUntilLocal" type="datetime-local" :disabled="home.loading || home.pauseBusy || !home.pauseKnown">
             </label>
