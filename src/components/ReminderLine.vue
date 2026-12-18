@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDeviceSync } from '../hooks/useDeviceSync'
 
 // 提醒只占日期行：正常布局时间+天气原样，日期（公历/星期/农历）完全不显示，
-// 提醒文字黄色、与日期行同字号，多条 8 秒轮播，长按 1 秒标记已读。
+// 提醒文字黄色、与日期行同字号，多条 18 秒轮播（向上翻切换），长按 1 秒标记已读。
 // variant: normal（主视图日期区）/ compact（紧凑视图右侧日期块）
 const props = defineProps({
   variant: { type: String, default: 'normal' },
@@ -47,6 +47,7 @@ const text = computed(() => {
   return parts.join(' · ')
 })
 
+const ROTATE_MS = 18000 // 每条提醒显示 18 秒
 let rotateTimer = null
 function startRotate() {
   if (rotateTimer) clearInterval(rotateTimer)
@@ -56,7 +57,7 @@ function startRotate() {
       const next = reminders.value[(displayIndex.value + 1) % reminders.value.length]
       currentId.value = next.id
     }
-  }, 8000)
+  }, ROTATE_MS)
 }
 
 // --- 长按 1 秒标记已读（与 MessageMode 同逻辑：触摸+鼠标，iOS 9 无 PointerEvent） ---
@@ -101,7 +102,7 @@ function onPressStart(event) {
       // 失败 markRead 内 toast。全部读完后父视图恢复显示日期。
       sync.markRead({ type: 'reminder', id: target.id, occurrence_date: target.occurrence_date }).then(() => {
         marking.value = false
-        startRotate() // 重置轮播相位，下一条完整显示 8 秒
+        startRotate() // 重置轮播相位，下一条完整显示 18 秒
       })
     }
   }, 50)
@@ -138,9 +139,15 @@ onUnmounted(() => {
     @mouseup="cancelPress"
     @mouseleave="cancelPress"
   >
-    <div class="reminder-text">
-      {{ marking ? '正在标记已读…' : text }}
-      <span v-if="reminders.length > 1" class="reminder-count">{{ displayIndex + 1 }}/{{ reminders.length }}</span>
+    <!-- 多条切换向上翻（旧条上移出、新条自下方上移进入，同 Digit 上推感觉）；
+         单条禁用动画。计数随文字走，位置相对文字不变。 -->
+    <div class="reminder-window">
+      <transition name="reminder-roll" :css="reminders.length > 1">
+        <div :key="current.id" class="reminder-text">
+          {{ marking ? '正在标记已读…' : text }}
+          <span v-if="reminders.length > 1" class="reminder-count">{{ displayIndex + 1 }}/{{ reminders.length }}</span>
+        </div>
+      </transition>
     </div>
     <div class="press-track">
       <div class="press-bar" :style="{ width: `${pressProgress}%` }" />
@@ -215,6 +222,49 @@ onUnmounted(() => {
   font-weight: 400;
   color: rgba(255, 214, 10, 0.6);
   margin-left: 0.4em;
+}
+
+/* 向上翻窗口：裁掉移出/进入的文字；外层等高容器保证不跳布局 */
+.reminder-window {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+
+.reminder-window .reminder-text {
+  width: 100%;
+  -webkit-box-sizing: border-box;
+  box-sizing: border-box;
+}
+
+/* 与 Digit.vue 上推同曲线同量级时长（0.8s）；iOS 9 带 -webkit- 前缀 */
+.reminder-roll-enter-active,
+.reminder-roll-leave-active {
+  -webkit-transition: -webkit-transform 0.8s cubic-bezier(0.18, 0.18, 0.43, 1.34);
+  transition: transform 0.8s cubic-bezier(0.18, 0.18, 0.43, 1.34);
+}
+
+/* 离开条绝对定位不占高，进入条在流内定高，窗口高度不跳 */
+.reminder-roll-leave-active {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.reminder-roll-enter {
+  -webkit-transform: translateY(100%);
+  transform: translateY(100%);
+}
+
+.reminder-roll-enter-to,
+.reminder-roll-leave {
+  -webkit-transform: translateY(0);
+  transform: translateY(0);
+}
+
+.reminder-roll-leave-to {
+  -webkit-transform: translateY(-100%);
+  transform: translateY(-100%);
 }
 
 .press-track {
