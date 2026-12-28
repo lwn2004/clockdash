@@ -64,7 +64,14 @@ function fail(status, code, message) {
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers },
+    // Cache-Control 放最后：API 响应一律 no-store，调用方传的 headers
+    // （Set-Cookie 等）覆盖不掉。iOS 9 Safari 会激进缓存 XHR GET，
+    // 无此头时设备轮询同一 URL 会命中缓存、状态永远不更新。
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
   });
 }
 
@@ -2006,6 +2013,7 @@ async function exportBackup(request, env, now) {
     headers: {
       ...headers,
       'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
       'Content-Disposition': `attachment; filename="ipad-clock-backup-${stamp.slice(0, 8)}-${stamp.slice(8)}.json"`,
       ...(oversized
         ? { 'X-Backup-Warning': 'backup exceeds restore limits (5MB or 10000 rows per table); restore may be rejected' }

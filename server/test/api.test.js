@@ -38,14 +38,16 @@ function sessionCookieFrom(response) {
   return match ? `ipad_clock_session=${match[1]}` : null;
 }
 
-async function bootstrapAndLogin() {
+async function bootstrapAndLogin(now) {
   const boot = await call('POST', '/api/admin/bootstrap', {
     body: { password: PASSWORD },
     headers: { 'X-Setup-Token': SETUP_TOKEN },
+    now,
   });
   assert.equal(boot.status, 201);
   const login = await call('POST', '/api/admin/login', {
     body: { username: 'admin', password: PASSWORD },
+    now,
   });
   assert.equal(login.status, 200);
   return sessionCookieFrom(login);
@@ -77,10 +79,14 @@ describe('health and routing', () => {
     const health = await call('GET', '/api/health');
     assert.equal(health.status, 200);
     assert.equal(health.data.ok, true);
+    // API 响应一律 no-store：iOS 9 Safari 激进缓存 XHR GET，
+    // 无此头设备轮询会命中缓存、提醒倒计时等状态冻住。
+    assert.equal(health.headers.get('Cache-Control'), 'no-store');
 
     const missing = await call('GET', '/api/nope');
     assert.equal(missing.status, 404);
     assert.equal(missing.data.error.code, 'not_found');
+    assert.equal(missing.headers.get('Cache-Control'), 'no-store');
   });
 
   test('default export fetch ignores runtime ctx (not treated as nowOverride)', async () => {
@@ -249,27 +255,29 @@ describe('device pairing flow', () => {
   });
 
   test('delete device: token invalid, reads kept, 404, CSRF, audit log', async () => {
-    const cookie = await bootstrapAndLogin();
+    // 全程固定时间：会话若按真实时间创建、提醒请求用过去的固定时间，
+    // 滑动续期会把过期时间写到过去，后续真实时间请求全 401（时间炸弹）。
+    const now = Date.UTC(2026, 11, 20, 4, 0, 0); // 北京时间 2026-12-20 中午
+    const cookie = await bootstrapAndLogin(now);
     const csrf = { 'X-Requested-With': 'fetch' };
 
-    const pairing = await call('POST', '/api/device/pairings', { body: {} });
+    const pairing = await call('POST', '/api/device/pairings', { body: {}, now });
     await call('POST', '/api/admin/devices/claim', {
-      cookie, headers: csrf,
+      cookie, headers: csrf, now,
       body: { code: pairing.data.code, device_name: '卧室 iPad' },
     });
     const claimed = await call('GET', `/api/device/pairings/${pairing.data.pairing_id}`, {
-      headers: { 'X-Provisional-Secret': pairing.data.provisional_secret },
+      headers: { 'X-Provisional-Secret': pairing.data.provisional_secret }, now,
     });
     const deviceId = claimed.data.device.id;
     const auth = { Authorization: `Bearer ${claimed.data.device_token}` };
 
     // 消息与提醒各标一条已读，删除后已读记录应保留
     const msg = await call('POST', '/api/admin/messages', {
-      cookie, headers: csrf, body: { title: '删设备前已读' },
+      cookie, headers: csrf, now, body: { title: '删设备前已读' },
     });
     const pubId = msg.data.publication.id;
-    assert.equal((await call('POST', `/api/device/messages/${pubId}/read`, { headers: auth })).status, 200);
-    const now = Date.UTC(2026, 11, 20, 4, 0, 0); // 北京时间 2026-12-20 中午
+    assert.equal((await call('POST', `/api/device/messages/${pubId}/read`, { headers: auth, now })).status, 200);
     const reminder = await call('POST', '/api/admin/reminders', {
       cookie, headers: csrf, now,
       body: {
@@ -282,18 +290,18 @@ describe('device pairing flow', () => {
     })).status, 200);
 
     // 无 CSRF 头拒绝、设备不存在 404
-    assert.equal((await call('DELETE', `/api/admin/devices/${deviceId}`, { cookie })).status, 403);
-    assert.equal((await call('DELETE', '/api/admin/devices/nope', { cookie, headers: csrf })).status, 404);
+    assert.equal((await call('DELETE', `/api/admin/devices/${deviceId}`, { cookie, now })).status, 403);
+    assert.equal((await call('DELETE', '/api/admin/devices/nope', { cookie, headers: csrf, now })).status, 404);
 
-    const deleted = await call('DELETE', `/api/admin/devices/${deviceId}`, { cookie, headers: csrf });
+    const deleted = await call('DELETE', `/api/admin/devices/${deviceId}`, { cookie, headers: csrf, now });
     assert.equal(deleted.status, 200);
     assert.equal(deleted.data.ok, true);
     assert.equal(deleted.data.deleted.name, '卧室 iPad');
 
     // 令牌立即失效、列表为空、重复删除 404
-    assert.equal((await call('GET', '/api/device/state', { headers: auth })).status, 401);
-    assert.deepEqual((await call('GET', '/api/admin/devices', { cookie })).data.devices, []);
-    assert.equal((await call('DELETE', `/api/admin/devices/${deviceId}`, { cookie, headers: csrf })).status, 404);
+    assert.equal((await call('GET', '/api/device/state', { headers: auth, now })).status, 401);
+    assert.deepEqual((await call('GET', '/api/admin/devices', { cookie, now })).data.devices, []);
+    assert.equal((await call('DELETE', `/api/admin/devices/${deviceId}`, { cookie, headers: csrf, now })).status, 404);
 
     // 已读保留且 device_id 置 NULL，配对行同样置 NULL
     const msgRead = env.DB.tables.message_reads.find((r) => r.publication_id === pubId);
@@ -303,11 +311,11 @@ describe('device pairing flow', () => {
     assert.ok(reminderRead);
     assert.equal(reminderRead.device_id, null);
     assert.equal(env.DB.tables.device_pairings[0].device_id, null);
-    const detail = await call('GET', `/api/admin/messages/${pubId}`, { cookie });
+    const detail = await call('GET', `/api/admin/messages/${pubId}`, { cookie, now });
     assert.equal(detail.data.publication.status, 'read');
 
     // 审计日志含 device_delete 与设备名
-    const logs = await call('GET', '/api/admin/logs?type=device_delete', { cookie });
+    const logs = await call('GET', '/api/admin/logs?type=device_delete', { cookie, now });
     assert.equal(logs.data.logs.length, 1);
     assert.match(logs.data.logs[0].detail, /卧室 iPad/);
   });
