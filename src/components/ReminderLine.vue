@@ -10,7 +10,12 @@ const props = defineProps({
 })
 
 const sync = useDeviceSync()
-const { reminders } = sync
+const { reminders, serverOffsetMs } = sync
+
+// 每分钟 tick 驱动本地倒计时跨天递减（不每秒重渲染整行；
+// 跨天最多晚 1 分钟刷新，可接受）。
+const minuteTick = ref(Date.now())
+let minuteTimer = null
 
 // 按 id 跟踪当前条（非位置）：同步移除前面的条目时当前显示不被顶掉；
 // 当前条本身被移除（同步/标记）时落到原位置的下一条。
@@ -38,10 +43,27 @@ watch(reminders, (list) => {
 
 watch(displayIndex, (i) => { lastIndex = i })
 
+// 本地算倒计时：occurrence_date 减校准后的北京时间今天，断网/同步
+// 被缓存冻住时跨天也能自己递减；服务端 days_until 只作兜底
+// （occurrence_date 缺失/解析失败时）。
+function localDaysUntil(r) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(r.occurrence_date || '')
+  if (!match) return null
+  const occDay = Math.round(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86400000)
+  const offset = typeof serverOffsetMs.value === 'number' ? serverOffsetMs.value : 0
+  const beijingDay = Math.floor((minuteTick.value + offset + 8 * 3600000) / 86400000)
+  return occDay - beijingDay
+}
+
 const text = computed(() => {
   const r = current.value
   if (!r) return ''
-  const countdown = r.days_until === 0 ? '就是今天' : `还有 ${r.days_until} 天`
+  const local = localDaysUntil(r)
+  const daysUntil = local === null ? r.days_until : local
+  // <=0 显示「就是今天」：断网跨过 occurrence 后本地算出负数，
+  // 不显示「还有 -1 天」；也不本地隐藏——已读/过期由服务端同步决定，
+  // 恢复同步后该条会自然消失。
+  const countdown = daysUntil <= 0 ? '就是今天' : `还有 ${daysUntil} 天`
   const parts = [r.title, countdown]
   if (r.age_text) parts.push(r.age_text)
   return parts.join(' · ')
@@ -119,9 +141,13 @@ function onTouchMove(event) {
   }
 }
 
-onMounted(startRotate)
+onMounted(() => {
+  startRotate()
+  minuteTimer = setInterval(() => { minuteTick.value = Date.now() }, 60000)
+})
 onUnmounted(() => {
   if (rotateTimer) clearInterval(rotateTimer)
+  if (minuteTimer) clearInterval(minuteTimer)
   cancelPress()
 })
 </script>

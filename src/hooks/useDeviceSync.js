@@ -177,7 +177,10 @@ async function pollState() {
   if (!paired.value || !token || !apiBase.value) return
   const t0 = Date.now()
   try {
-    const params = {}
+    // _ 时间戳防缓存：iOS 9 Safari 激进缓存 XHR GET，签名不变时 URL
+    // 完全相同会命中缓存、状态永远不更新（服务端 no-store 之外的双保险，
+    // 服务端只读 since、忽略未知参数）。
+    const params = { _: t0 }
     if (signature.value) params.since = signature.value
     const response = await axios.get(`${apiBase.value}/api/device/state`, {
       params,
@@ -249,7 +252,10 @@ async function createPairing() {
 
 async function checkPairing(pairingId, provisionalSecret) {
   const t0 = Date.now()
+  // 同 pollState：配对状态轮询也是重复 GET 同一 URL，加时间戳防 iOS 9 缓存，
+  // 否则认领后可能一直读到缓存的 pending。
   const response = await axios.get(`${apiBase.value}/api/device/pairings/${encodeURIComponent(pairingId)}`, {
+    params: { _: t0 },
     headers: { 'X-Provisional-Secret': provisionalSecret },
     timeout: 10000,
   })
